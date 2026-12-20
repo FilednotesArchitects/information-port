@@ -11,6 +11,7 @@ permissions:
 jobs:
   update-grid:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - name: Checkout repo
@@ -21,17 +22,44 @@ jobs:
           node <<'EOF'
           const fs = require("fs");
 
-          async function fetchJson(url) {
-            const res = await fetch(url);
-            if (!res.ok) throw new Error(`${res.status} ${url}`);
-            return await res.json();
+          async function fetchJson(url, validate = value => value) {
+            const attempts = 3;
+
+            for (let attempt = 1; attempt <= attempts; attempt++) {
+              try {
+                const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                return validate(await res.json());
+              } catch (err) {
+                console.warn(`Request ${attempt}/${attempts} failed for ${url}: ${err.message}`);
+                if (attempt === attempts) {
+                  throw new Error(`Unable to get valid data from ${url} after ${attempts} attempts: ${err.message}`);
+                }
+                await new Promise(resolve => setTimeout(resolve, attempt * 2000));
+              }
+            }
+          }
+
+          function validateGeneration(response) {
+            const period = Array.isArray(response.data) ? response.data[0] : response.data;
+            const mix = period?.generationmix;
+
+            if (!Array.isArray(mix) || mix.length === 0) {
+              throw new Error("NESO returned no generation mix");
+            }
+            if (!mix.every(item => item && typeof item.fuel === "string"
+                && Number.isFinite(item.perc) && item.perc >= 0 && item.perc <= 100)
+                || mix.reduce((sum, item) => sum + item.perc, 0) <= 0) {
+              throw new Error("NESO returned invalid generation percentages");
+            }
+            return mix;
           }
 
           async function main() {
-            const now = new Date();
-
-            const ci = await fetchJson("https://api.carbonintensity.org.uk/generation");
-            const mix = ci.data.generationmix;
+            const mix = await fetchJson(
+              "https://api.carbonintensity.org.uk/generation",
+              validateGeneration
+            );
 
             function fuel(name) {
               const item = mix.find(x => x.fuel === name);
@@ -77,6 +105,7 @@ jobs:
               console.log("Demand fetch failed:", err.message);
             }
 
+            const now = new Date();
             const updated = now.toLocaleTimeString("en-GB", {
               timeZone: "Europe/London",
               hour: "2-digit",
@@ -90,7 +119,8 @@ jobs:
               nuclear: Math.round(nuclear),
               lowcarbon: Math.round(renewables + nuclear),
               demand_gw: demandGW,
-              updated: updated
+              updated: updated,
+              updated_at: now.toISOString()
             };
 
             fs.writeFileSync("grid-current.json", JSON.stringify(current, null, 2));
@@ -130,7 +160,10 @@ jobs:
             );
           }
 
-          main();
+          main().catch(err => {
+            console.error(`::error::Grid update failed. Last good files retained. ${err.message}`);
+            process.exitCode = 1;
+          });
           EOF
 
       - name: Commit updated files
