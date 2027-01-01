@@ -1,10 +1,10 @@
 {
   "title": "Grid",
-  "renewables": 46,
-  "fossil": 40,
-  "nuclear": 14,
-  "lowcarbon": 61,
-  "demand_gw": 37.1,
-  "updated": "18:03",
-  "updated_at": "2027-01-01T18:03:08.722Z"
+  "renewables": 50,
+  "fossil": 34,
+  "nuclear": 17,
+  "lowcarbon": 67,
+  "demand_gw": 26.5,
+  "updated": "23:56",
+  "updated_at": "2027-01-01T23:56:06.036Z"
 }
